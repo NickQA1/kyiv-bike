@@ -5,3 +5,7 @@
 Гра працює без встановлення та збірки: це статичні файли, `index.html` відкривається через будь-який вебсервер або GitHub Pages.
 
 Дані мапи: © учасники [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), [Overture Maps](https://overturemaps.org). Авторів фото зазначено в самій грі. Рушій: [three.js](https://threejs.org) (MIT).
+
+## Разом
+
+Вкладка «Разом» на мапі відкриває кімнату до шести гравців за посиланням. Браузери з'єднуються напряму через WebRTC; знаходити одне одного їм допомагає безкоштовний публічний сервер [PeerJS](https://peerjs.com) (MIT, `lib/peerjs.min.js`).

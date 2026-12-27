@@ -33,12 +33,13 @@ export class Garage {
     for (const e of this.list) { const n = hyp(e.x - me.x, e.z - me.z) < 420; if (n && e.f.on[0] === 0) e.f.on[0] = 1; if (!n) e.f.on[0] = 0; if (n || e.shown) e.f.flush(cam); e.shown = n; }
     this.life.traffic.ob = this.list.filter(e => e !== this.me && !e.ram && hyp(e.x - me.x, e.z - me.z) < 300).concat(this.ram.b.map(b => b.c), this.trams || []);
   }
+  home(i) { return HOMES[i].e; }
   /** all vehicles the player may touch */
   around() { return [...(this.trams || []), ...this.life.traffic.v, ...this.life.parked.v, ...this.list.filter(e => e !== this.me)]; }
   /** nearest vehicle within reach of a person at x, z */
   find(x, z, reach = 1.9) {
     let b = null; const see = (c, o) => { const dx = x - c.x, dz = z - c.z; if (dx * dx + dz * dz > 100) return; const s = Math.sin(c.a), k = Math.cos(c.a), f = Math.abs(dx * s + dz * k) - (c.bus ? 6.1 : 2.4), l = Math.abs(dx * k - dz * s) - (c.bus ? 1.25 : .92), d = hyp(Math.max(f, 0), Math.max(l, 0)); if (d < reach && (!b || d < b.d)) b = { d, ...o }; };
-    for (const e of this.list) if (e !== this.me) see(e, { e, kind: e.kind }); const p = this.life.parked; for (const c of p.v) if (c.s >= 0) see(c, { slot: c.s, c, kind: p.f.kind(c.s) }); const t = this.life.traffic; for (const v of t.v) if (v.v < 3) see(v, { v, kind: t.f.kind(v.i) }); return b;
+    for (const e of this.list) if (e !== this.me && !e.pal) see(e, { e, kind: e.kind }); const p = this.life.parked; for (const c of p.v) if (c.s >= 0) see(c, { slot: c.s, c, kind: p.f.kind(c.s) }); const t = this.life.traffic; for (const v of t.v) if (v.v < 3) see(v, { v, kind: t.f.kind(v.i) }); return b;
   }
   enter(n) {
     let e = n.e; if (!e) { const F = n.v ? this.life.traffic : this.life.parked, i = n.v ? n.v.i : n.slot, c = n.v || n.c; e = this.make(n.kind, F.f.color(i), '', F.f.pn[i]); Object.assign(e, { x: c.x, z: c.z, a: c.a, y: n.v ? c.y : ground(c.x, c.z) }); F.take(n.v || i); this.list.push(e); while (this.list.filter(e => !e.home && !HOMES.some(H => H.e === e)).length > 6) { const k = this.list.findIndex(o => o !== e && !o.home && !HOMES.some(H => H.e === o)); this.list[k].f.dispose(); this.list.splice(k, 1); } }

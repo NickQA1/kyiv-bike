@@ -23,7 +23,10 @@ export class Ram {
   dims(c) { if (c.hl) return [c.hl, c.hw]; if (c.D) return [c.hl = (c.D.f - c.D.b) / 2, c.hw = c.D.w]; const [l, w] = c.vm ? this.life.traffic.f.size(c.i) : this.life.parked.f.size(c.s); return [l, w]; }
   /** the loose body of vehicle c, made on first contact */
   body(c) {
-    if (c.tram) { const b = c.body; b.x = c.x; b.z = c.z; b.a = c.a; b.vx = Math.sin(c.a) * c.v; b.vz = Math.cos(c.a) * c.v; b.w = 0; return b; } if (c.ram) return c.ram; const [hl, hw] = this.dims(c), kind = c.kind || (c.vm ? this.life.traffic.f.kind(c.i) : this.life.parked.f.kind(c.s)), m = mass(kind), v = c.vm ? c.v : 0;
+    if (c.tram) { const b = c.body; b.x = c.x; b.z = c.z; b.a = c.a; b.vx = Math.sin(c.a) * c.v; b.vz = Math.cos(c.a) * c.v; b.w = 0; return b; } if (c.pal) {                                             // a friend's car: its driver's own game works out what the hit did to it
+      const [hl, hw] = this.dims(c), m = mass(c.kind), b = c.body ||= { c, kind: c.kind, m, I: inertia(m, hl, hw), hl, hw, col: c.f.color(0) }; return Object.assign(b, { x: c.x, z: c.z, y: c.y, a: c.a, vx: c.pvx || 0, vz: c.pvz || 0, w: c.pw || 0, h: 0, vy: 0, roll: 0, rr: 0, pit: 0, pr: 0, rest: 0, j: 0 });
+    }
+    if (c.ram) return c.ram; const [hl, hw] = this.dims(c), kind = c.kind || (c.vm ? this.life.traffic.f.kind(c.i) : this.life.parked.f.kind(c.s)), m = mass(kind), v = c.vm ? c.v : 0;
     const b = c.ram = { c, kind, m, I: inertia(m, hl, hw), hl, hw, x: c.x, z: c.z, y: c.y || ground(c.x, c.z), a: c.a, vx: Math.sin(c.a) * v, vz: Math.cos(c.a) * v, w: 0, h: 0, vy: 0, roll: 0, rr: 0, pit: 0, pr: 0, rest: 0, j: 0, col: c.f ? c.f.color(0) : (c.vm ? this.life.traffic : this.life.parked).f.color(c.vm ? c.i : c.s), sk: [0, 1, 2].find(i => !this.b.some(o => o.sk === i)) }; if (c.vm) c.v = 0; else if (c.f) { c.moved = true; c.v = 0; } this.b.push(b); return b;
   }
   /** what a hit does besides the impulse */
@@ -47,7 +50,7 @@ export class Ram {
   }
   /** pose of a loose body, on the slope it stands on */
   show(b) {
-    const c = b.c; if (c.tram) return; c.x = b.x; c.z = b.z; c.a = b.a; c.y = b.y; const s = Math.sin(b.a), k = Math.cos(b.a), h = b.hl * .6, y = (f, l) => { const v = surface(b.x + s * f + k * l, b.z + k * f - s * l, b.y); return Math.abs(v - b.y) < 1.3 ? v : b.y; }, yf = y(h, 0), yb = y(-h, 0), rl = Math.atan2(y(0, b.hw) - y(0, -b.hw), 2 * b.hw);
+    const c = b.c; if (c.tram || c.pal) return; c.x = b.x; c.z = b.z; c.a = b.a; c.y = b.y; const s = Math.sin(b.a), k = Math.cos(b.a), h = b.hl * .6, y = (f, l) => { const v = surface(b.x + s * f + k * l, b.z + k * f - s * l, b.y); return Math.abs(v - b.y) < 1.3 ? v : b.y; }, yf = y(h, 0), yb = y(-h, 0), rl = Math.atan2(y(0, b.hw) - y(0, -b.hw), 2 * b.hw);
     M.compose(P.set(b.x, (yf + yb) / 2 + b.h + Math.abs(b.roll) * b.hw * .5, b.z), Q.setFromEuler(E.set(-Math.atan2(yf - yb, 2 * h) + b.pit, b.a, clamp(rl, -.3, .3) + b.roll, 'YXZ')), S); if (c.f) { c.f.set(0, M, true); c.M = (c.M || new THREE.Matrix4()).copy(M); } else (c.vm ? this.life.traffic : this.life.parked).f.set(c.vm ? c.i : c.s, M, true);
   }
 }
