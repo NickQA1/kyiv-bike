@@ -1,5 +1,5 @@
 import * as THREE from './lib/three.module.js';
-import { init, world, dec, ground, surface, nearestRoad, collide, rails, wallGrid, near, wet, lowDeck, secIndex, secAt } from './terrain.js';
+import { init, world, dec, ground, surface, nearestRoad, collide, rails, wallGrid, near, wet, lowDeck, secIndex, secAt, stepOut, waterAt } from './terrain.js';
 import { Labels } from './labels.js';
 import { canvas, lampMap } from './textures.js';
 import { plan, tiles, dropTiles, smallTiles, LAND } from './mapart.js';
@@ -95,7 +95,7 @@ async function boot() {
 
 function spawn(x, z, at, yaw) {
   const deck = world.decks.find(d => { if (x < d.b[0] || x > d.b[2] || z < d.b[1] || z > d.b[3]) return false; for (let i = 0; i < d.p.length; i += 2) if (Math.hypot(d.p[i] - x, d.p[i + 1] - z) < 14) return true; });
-  let py = null; if (!deck) { const r = nearestRoad(x, z, 24, r => r.c !== 10); const p = { x, z }; if (r && r.d > 6) { p.x = r.px; p.z = r.pz; } collide(p, .8); x = p.x; z = p.z; if (yaw == null && !at && r) yaw = r.ang; } else { const n = deck.y.length; let b = 1, bd = 1e9; for (let i = 1; i < n - 1; i++) { const e = Math.hypot(deck.p[i * 2] - x, deck.p[i * 2 + 1] - z); if (e < bd) { bd = e; b = i; } } x = deck.p[b * 2]; z = deck.p[b * 2 + 1]; py = deck.y[b]; let f = b < n / 2 ? 1 : -1; if (at && (deck.p[(b + 1) * 2] - x) * (at[0] - x) + (deck.p[(b + 1) * 2 + 1] - z) * (at[1] - z) < 0) f = -1; else if (at) f = 1; yaw = Math.atan2(deck.p[(b + f) * 2] - x, deck.p[(b + f) * 2 + 1] - z); }
+  let py = null; if (!deck) { const r = nearestRoad(x, z, 24, r => r.c !== 10); const p = { x, z }; if (r && r.d > 6) { p.x = r.px; p.z = r.pz; } stepOut(p); collide(p, .8); x = p.x; z = p.z; if (yaw == null && !at && r) yaw = r.ang; } else { const n = deck.y.length; let b = 1, bd = 1e9; for (let i = 1; i < n - 1; i++) { const e = Math.hypot(deck.p[i * 2] - x, deck.p[i * 2 + 1] - z); if (e < bd) { bd = e; b = i; } } x = deck.p[b * 2]; z = deck.p[b * 2 + 1]; py = deck.y[b]; let f = b < n / 2 ? 1 : -1; if (at && (deck.p[(b + 1) * 2] - x) * (at[0] - x) + (deck.p[(b + 1) * 2 + 1] - z) * (at[1] - z) < 0) f = -1; else if (at) f = 1; yaw = Math.atan2(deck.p[(b + f) * 2] - x, deck.p[(b + f) * 2 + 1] - z); }
   Object.assign(S, { x, z, y: py ?? ground(x, z), v: 0, steer: 0, lean: 0, set: 1, yaw: yaw ?? (at ? Math.atan2(at[0] - x, at[1] - z) : S.yaw) }); look.yaw = look.pitch = 0; auto = false; $('bAuto').classList.remove('on'); cur.fact = null; cur.nm = null; $('sname').textContent = 'Київ'; $('fact').classList.remove('on'); snap = true; S.j = S.vj = 0;
   if (S.m === 'car') { const e = gar.me; Object.assign(e, { x: S.x, z: S.z, y: S.y, a: S.yaw, v: 0 }); gar.pose(e); } else if (S.m === 'foot') leaveBike(S.x, S.z, S.yaw);
 }
@@ -318,9 +318,15 @@ function openPlaces(v = $('places').hidden) { $('places').hidden = !v; for (cons
 const LAT = { окко: 'okko', вог: 'wog', упг: 'upg', кло: 'klo', шел: 'shell', шелл: 'shell', сокар: 'socar', авіа: 'avia', амік: 'amic', глуско: 'glusco' };
 function goSite(s) { const t = s.t; visit(t ? t[0] : s.x, t ? t[1] : s.z, [s.x, s.z]); }
 const nearSites = f => SITES.filter(f).map(s => [Math.hypot(s.x - S.x, s.z - S.z), s]).sort((a, b) => a[0] - b[0]);
+/** a tap on open water lands on the nearest bank (a bridge overhead still counts as dry) */
+async function ashore(x, z) {
+  const deep = (a, b) => waterAt(a, b) > ground(a, b) + .15, bridge = (a, b) => world.decks.some(d => a > d.b[0] && a < d.b[2] && b > d.b[1] && b < d.b[3] && d.p.some((v, i) => i % 2 === 0 && Math.hypot(v - a, d.p[i + 1] - b) < 14)); if (!deep(x, z) || bridge(x, z)) return [x, z];
+  for (let r = 12; r < 2400; r += 12) for (let i = 0, n = Math.max(12, r / 8 | 0); i < n; i++) { const u = Math.cos(i / n * 6.283), v = Math.sin(i / n * 6.283), a = x + u * r, b = z + v * r; if (!world.has.has(secIndex(a, b))) continue; if (!secAt(a, b)) await drain(a, b, 0, 0, 1); if (!deep(a, b) && !deep(a + u * 7, b + v * 7) && !deep(a + v * 5, b - u * 5) && !deep(a - v * 5, b + u * 5)) return [a + u * 4, b + v * 4]; }
+  return [x, z];
+}
 async function visit(x, z, at) {
   if (busy) return; if (!world.has.has(secIndex(x, z))) { $('mapmsg').textContent = 'Це місце вже за межами Києва'; $('mapmsg').hidden = false; setTimeout(() => $('mapmsg').hidden = true, 1800); return; }
-  busy = 1; $('mapmsg').textContent = 'Завантажую район…'; $('mapmsg').hidden = false; try { await drain(x, z, 0, 0, 1); } catch { $('mapmsg').textContent = 'Район не завантажився. Спробуйте ще раз'; busy = 0; return; } $('mapmsg').hidden = true; busy = 0;
+  busy = 1; $('mapmsg').textContent = 'Завантажую район…'; $('mapmsg').hidden = false; try { await drain(x, z, 0, 0, 1); [x, z] = await ashore(x, z); } catch { $('mapmsg').textContent = 'Район не завантажився. Спробуйте ще раз'; busy = 0; return; } $('mapmsg').hidden = true; busy = 0;
   if (race.on) race.stop(); if (job.on) job.stop(); fsh.stop(); spawn(x, z, at); lamps(S.x, S.z, true); city.update(S.x, S.z, 30); lms.update(S.x, S.z, 2); shops.update(S.x, S.z, 4); openPlaces(false); for (let i = 0; i < 4 && gnd.update(S.x, S.z, R); i++); cur.force = 1; }
 function buildPlaces() {
   const l = $('pl'), zs = ['Центр', 'Печерськ і Лавра', 'Поділ', "Захід: вокзал, КПІ, Солом'янка", 'Північ: Оболонь, Куренівка', 'Південь', 'Лівий берег'], all = []; { const h = document.createElement('h3'); h.textContent = 'Поїсти й заправитися'; l.append(h); for (const [t, f, w] of [["Найближчий McDonald's", s => s.k === 'mcd', 'макдональдз mcdonald'], ['Найближча АЗС', s => s.k !== 'mcd', 'заправка бензин']]) { const b = document.createElement('button'); b.className = 'p'; b.textContent = t; b.onclick = () => { const e = !cur.dragd && nearSites(f)[0]; if (e) goSite(e[1]); }; l.append(b); all.push([b, t.toLowerCase() + ' ' + w, h]); } } for (const Z of zs) { const P_ = PLACES.filter(p => zone(p) === Z); if (!P_.length) continue; const h = document.createElement('h3'); h.textContent = Z; l.append(h); for (const p of P_) { const b = document.createElement('button'); b.className = 'p'; b.textContent = p[0]; b.onclick = () => { if (!cur.dragd) { cur.seen?.delete(p); visit(p[1], p[2], [p[3], p[4]]); } }; l.append(b); all.push([b, p[0].toLowerCase(), h]); } }

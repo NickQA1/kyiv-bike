@@ -122,6 +122,16 @@ export function inRoad(x, z, gap = 0) { let m = -9; for (const s of roadGrid.at(
 export function beside(x, z, gap) {
   if (inRoad(x, z, gap) <= 0) return [x, z]; for (let r = .5; r <= 16; r += .5) for (let i = 0; i < 16; i++) { const a = i * .3927 + r, X = x + Math.sin(a) * r, Z = z + Math.cos(a) * r; if (inRoad(X, Z, gap) <= 0 && !wallGrid.at(X, Z).some(w => near(w, X, Z).d < .5)) return [X, Z]; } return null;
 }
+/** when p is inside a house, moves it just outside the nearest wall */
+export function stepOut(p) {
+  const in_ = (q, x, z) => { let c = false; for (let i = 0, n = q.length, j = n - 2; i < n; j = i, i += 2) if ((q[i + 1] > z) !== (q[j + 1] > z) && x < (q[j] - q[i]) * (z - q[i + 1]) / (q[j + 1] - q[i + 1]) + q[i]) c = !c; return c; };
+  const s = secAt(p.x, p.z); if (!s?.w?.bld) return false; const B = []; for (const b of s.w.bld) if (b[2] < 20 && Math.abs(b[0][0][0] / 100 - p.x) < 260 && Math.abs(b[0][0][1] / 100 - p.z) < 260) B.push(b[0].map(r => dec(r, 100)));
+  const house = (x, z) => B.find(r => r.filter(q => in_(q, x, z)).length % 2 === 1), tight = (x, z) => [[0, 0], [1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1]].some(([u, v]) => house(x + u, z + v)); let moved = false;
+  for (let k = 0; k < 6; k++) { const h = house(p.x, p.z); if (!h) break; const C = []; for (const q of h) for (let i = 0, n = q.length; i < n; i += 2) { const a = q[i], b = q[i + 1], c = q[(i + 2) % n], d = q[(i + 3) % n], L = Math.hypot(c - a, d - b); if (L < .3) continue; const t = Math.max(0, Math.min(1, ((p.x - a) * (c - a) + (p.z - b) * (d - b)) / L / L)), x = a + (c - a) * t, z = b + (d - b) * t; for (const e of [1, -1]) C.push([Math.hypot(x - p.x, z - p.z), x - (d - b) / L * 1.8 * e, z + (c - a) / L * 1.8 * e]); }
+    C.sort((a, b) => a[0] - b[0]); const o = C.find(c => !tight(c[1], c[2])); if (!o) break; p.x = o[1]; p.z = o[2]; moved = true; }
+  if (house(p.x, p.z)) for (let i = 1; i < 400; i++) { const a = i * 2.4, r = 1.6 * Math.sqrt(i) * 1.6, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r; if (!tight(x, z)) { p.x = x; p.z = z; moved = true; break; } }
+  return moved;
+}
 export function collide(p, r) {
   let hit = false;
   for (let k = 0; k < 2; k++) for (const s of wallGrid.at(p.x, p.z)) { const q = near(s, p.x, p.z); if (q.d < r && q.d > 1e-5) { p.x = q.px + (p.x - q.px) / q.d * r; p.z = q.pz + (p.z - q.pz) / q.d * r; hit = true; } }
