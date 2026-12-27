@@ -1,0 +1,61 @@
+// Pedestrians: six dressed looks, instanced, skinned in the vertex shader from a baked walk / idle texture. Local axes: +z forward, y up, soles at y = 0.
+// Bodies: MakeHuman base mesh (CC0); clothes, hair, textures and gait: src/people_*.py. Denim: Poly Haven (CC0).
+import * as THREE from './lib/three.module.js';
+import { weather } from './city.js';
+export const LOOKS = ['jacket', 'coat', 'hoodie', 'dress', 'parka', 'tee'];
+const TOP = { jacket: ['#2f4a6b', '#7a2f2c', '#3f5a45', '#c98a2e', '#50555c', '#24272d', '#5b7f96'], coat: ['#b98d5e', '#8d8a86', '#7a2e35', '#2e3b52', '#d9cdb8', '#4b5a4a', '#33302f'], hoodie: ['#9a9da0', '#3b4a63', '#6d2f33', '#55694f', '#2c2d31', '#c2a14e', '#7d8fa3'], dress: ['#3d5a8a', '#a8434a', '#3f7a6c', '#d08a96', '#e0b04a', '#5b4a7a', '#2c3140'], parka: ['#56593f', '#39424e', '#6b5a45', '#2b2d30', '#7b7a70', '#5a3a30'], tee: ['#33466b', '#a83a3c', '#2f6b5c', '#2b2b2f', '#c57f3a', '#7a6aa0', '#5e86a8'] };
+const HAIR = { m: ['#5a4030', '#3a2a22', '#1e1815', '#8a6a48', '#6a6460'], f: ['#6b4630', '#3b281f', '#c9a068', '#8e5a36', '#241b18', '#a8794c'], o: ['#b5b1aa', '#8c8782', '#6a625c'] };
+let D = null; const bin = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer, C = new THREE.Color(), rnd = (i, k) => { const s = Math.sin(i * 127.1 + k * 311.7 + 17.3) * 43758.5453; return s - Math.floor(s); };
+function geo(m) {
+  const g = new THREE.BufferGeometry(), p = new Int16Array(bin(m.p)), n = new Int8Array(bin(m.n)), P = new Float32Array(p.length); for (let i = 0; i < p.length; i++) P[i] = p[i] * m.s + m.o[i % 3];
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); const N = new Float32Array(n.length); for (let i = 0; i < n.length; i++) N[i] = n[i] / 127; g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); if (m.t) g.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(bin(m.t)), 2, true));
+  g.setAttribute('skJ', new THREE.BufferAttribute(new Uint8Array(bin(m.j)), 4)); g.setAttribute('skW', new THREE.BufferAttribute(new Uint8Array(bin(m.w)), 4, true));
+  if (m.c) { const c = new Uint8Array(bin(m.c)), l = new Float32Array(c.length); for (let i = 0; i < c.length; i++) { const v = c[i] / 255; l[i] = v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; } g.setAttribute('color', new THREE.BufferAttribute(l, 3)); g.setAttribute('aMask', new THREE.BufferAttribute(new Uint8Array(bin(m.m)), 3, true)); }
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin(m.i)), 1)); return g;
+}
+export async function loadPeople(q = {}) {
+  if (D) return D; const hi = q.hi !== false, tl = new THREE.TextureLoader();
+  const tx = async (n, srgb) => { let t; const u = `./m/ppl_${n}.webp`; if (!hi) try { const b = await createImageBitmap(await (await fetch(u)).blob(), { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'high', imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); t = new THREE.Texture(b); t.flipY = false; t.needsUpdate = true; } catch { t = null; } t ??= await tl.loadAsync(u); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const looks = await Promise.all(LOOKS.map(async n => {
+    const [j, map, nor, msk] = await Promise.all([fetch(`./m/ppl_${n}.json`).then(r => { if (!r.ok) throw new Error(`ppl_${n}.json ${r.status}`); return r.json(); }), tx(n + '_c', true), tx(n + '_n'), tx(n + '_r')]), a = Int16Array.from([...new Int16Array(bin(j.anim)), ...(j.run ? new Int16Array(bin(j.run)) : [])]), F = j.frames, B = j.bones, cl = j.run ? 3 : 2, H = B * 3 * cl, px = new Uint16Array(F * H * 4);
+    for (let c = 0; c < cl; c++) for (let f = 0; f < F; f++) for (let k = 0; k < B * 3; k++) for (let e = 0; e < 4; e++) px[((c * B * 3 + k) * F + f) * 4 + e] = THREE.DataUtils.toHalfFloat(a[((c * F + f) * B * 3 + k) * 4 + e] / 32767 * 2);
+    const anim = new THREE.DataTexture(px, F, H, THREE.RGBAFormat, THREE.HalfFloatType); anim.wrapS = THREE.RepeatWrapping; anim.magFilter = anim.minFilter = THREE.LinearFilter; anim.generateMipmaps = false; anim.needsUpdate = true;
+    return { name: n, map, nor, msk, anim, F, B, H, stride: j.stride, rstride: j.rstride || 0, height: j.height, near: geo(j.near), far: geo(j.far) };
+  })); return D = { hi, looks };
+}
+const SKIN = `uniform highp sampler2D uAnim;uniform vec3 uAn;attribute vec4 skJ;attribute vec4 skW;attribute vec4 aAnim;
+void bones(float clip,float ph,float k,inout vec4 a,inout vec4 b,inout vec4 c){float x=ph+.5/uAn.x;for(int i=0;i<4;i++){float w=skW[i]*k;if(w>0.){float y=clip*uAn.y*3.+skJ[i]*3.+.5;a+=w*texture2D(uAnim,vec2(x,y/uAn.z));b+=w*texture2D(uAnim,vec2(x,(y+1.)/uAn.z));c+=w*texture2D(uAnim,vec2(x,(y+2.)/uAn.z));}}}
+vec4 b0,b1,b2;void skel(){b0=b1=b2=vec4(0.);float rn=1.-aAnim.w,ww=aAnim.y*rn,wi=(1.-aAnim.y)*rn;if(ww>.001)bones(0.,aAnim.x,ww,b0,b1,b2);if(wi>.001)bones(1.,aAnim.z,wi,b0,b1,b2);if(aAnim.w>.001)bones(2.,aAnim.x,aAnim.w,b0,b1,b2);b0.x+=1.;b1.y+=1.;b2.z+=1.;}
+`, MOVE = '{vec4 p4=vec4(transformed,1.);transformed=vec3(dot(b0,p4),dot(b1,p4),dot(b2,p4));}';
+function mats(L, far) {
+  const u = { uAnim: { value: L.anim }, uAn: { value: new THREE.Vector3(L.F, L.B, L.H) } }, m = far ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }) : new THREE.MeshStandardMaterial({ map: L.map, normalMap: L.nor, roughnessMap: L.msk, roughness: 1 });
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + SKIN + `attribute vec3 aC1;attribute vec3 aC2;attribute vec3 aC3;varying vec3 vC1;varying vec3 vC2;varying vec3 vC3;${far ? 'attribute vec3 aMask;varying vec3 vMk;' : ''}`).replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\nskel();objectNormal=vec3(dot(b0.xyz,objectNormal),dot(b1.xyz,objectNormal),dot(b2.xyz,objectNormal));vC1=aC1;vC2=aC2;vC3=aC3;${far ? 'vMk=aMask;' : ''}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + MOVE);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vC1;varying vec3 vC2;varying vec3 vC3;${far ? 'varying vec3 vMk;' : ''}`).replace('#include <color_fragment>', `#include <color_fragment>\nvec3 mk=${far ? 'vMk' : 'texture2D(roughnessMap,vRoughnessMapUv).rgb'};diffuseColor.rgb*=mix(vec3(1.),vC1,mk.r*(1.-mk.b))*mix(vec3(1.),vC2,mk.b*(1.-mk.r))*mix(vec3(1.),vC3,mk.r*mk.b);`); if (far) s.fragmentShader = s.fragmentShader.replace('#include <roughnessmap_fragment>', 'float roughnessFactor=vMk.g;');
+    weather(s, false, true, false);
+  }; m.customProgramCacheKey = () => 'ppl' + (far ? 1 : 0);
+  const d = new THREE.MeshDepthMaterial(); d.onBeforeCompile = s => { Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + SKIN).replace('#include <begin_vertex>', '#include <begin_vertex>\nskel();' + MOVE); }; d.customProgramCacheKey = () => 'ppld'; return [m, d];
+}
+const CP = new THREE.Vector3(), CD = new THREE.Vector3();
+export class Crowd {
+  /** n people; q.hi === false: nearer LOD switch and half-size textures */
+  constructor(scene, q = {}, n = 100) {
+    if (!D) throw new Error('await loadPeople(q) first'); const hi = q.hi !== false; this.near = q.pplNear ?? (hi ? 16 : 9); this.maxDist = q.pplFar ?? 320; this.n = n; this.t = null; this.camera = null; this.group = new THREE.Group(); scene.add(this.group); this.triangles = [0, 0];
+    this.p = Array.from({ length: n }, (_, i) => { const l = i % LOOKS.length, nm = LOOKS[l], pick = (a, k) => C.set(a[Math.floor(rnd(i, k) * a.length)]).toArray(), v = .82 + rnd(i, 4) * .36; return { l, x: 0, y: 0, z: 0, a: 0, v: 0, on: false, w: 0, ph: rnd(i, 1), idle: rnd(i, 2), ir: .16 + rnd(i, 6) * .06, s: .965 + rnd(i, 3) * .075, near: false, c1: pick(TOP[nm], 5), c2: [v * (.97 + rnd(i, 7) * .06), v, v * (.96 + rnd(i, 8) * .08)], c3: pick(HAIR[nm === 'parka' ? 'o' : nm === 'jacket' || nm === 'hoodie' ? 'm' : 'f'], 9).map(c => c * 1.5) }; });
+    this.sets = D.looks.map((L, l) => { const cap = Math.max(1, this.p.filter(p => p.l === l).length); return [L.near, L.far].map((g0, k) => { const g = g0.clone(), at = {}; for (const [a, z] of [['aAnim', 4], ['aC1', 3], ['aC2', 3], ['aC3', 3]]) { at[a] = new THREE.InstancedBufferAttribute(new Float32Array(cap * z), z); at[a].setUsage(THREE.DynamicDrawUsage); g.setAttribute(a, at[a]); } const [m, d] = mats(L, k === 1), im = new THREE.InstancedMesh(g, m, cap); im.customDepthMaterial = d; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.count = 0; im.visible = false; im.matrixAutoUpdate = false; im.name = `ppl-${L.name}-${k ? 'far' : 'near'}`; im.onBeforeRender = (r, s, c) => { this.seen = c; }; this.group.add(im); return { im, at, tri: g.index.count / 3 }; }); });
+  }
+  /** run 0..1 blends into the running cycle where the look has one; tx, tz = lean forward and to the left, rad; air = off the ground.
+   *  person i: feet at x,y,z; angle = heading about y (0 looks along +z, same as Walkers); speed in m/s (0 = stands); visible */
+  set(i, x, y, z, angle, speed = 0, visible = true, run = 0, tx = 0, tz = 0, air = false) { const p = this.p[i]; if (!p) return; if (visible && !p.on) p.w = -1; p.x = x; p.y = y; p.z = z; p.a = angle; p.v = speed; p.on = visible; p.run = run; p.m = null; p.tx = tx; p.tz = tz; p.air = air; }
+  /** time in seconds; camera is optional (otherwise the camera of the previous frame picks the LOD) */
+  update(time, camera = this.camera || this.seen) {
+    const dt = this.t === null ? 0 : Math.min(.25, Math.max(0, time - this.t)); this.t = time; if (camera) { camera.getWorldPosition(CP); camera.getWorldDirection(CD); } const cnt = this.sets.map(() => [0, 0]);
+    for (const p of this.p) {
+      if (!p.on) continue; const L = D.looks[p.l], tw = p.v > .03 ? Math.min(1, Math.max(.3, Math.sqrt(p.v / 1.15))) : 0, rn = L.rstride ? p.run || 0 : 0; p.w = p.w < 0 ? tw : p.w + Math.sign(tw - p.w) * Math.min(Math.abs(tw - p.w), dt * 2.5); if (p.v > .03) p.ph = (p.ph + Math.min(2.3, p.v / ((L.stride * (1 - rn) + L.rstride * rn * Math.min(1.25, .62 + p.v * .07)) * p.s * Math.max(.15, p.w + (1 - p.w) * rn))) * dt * (p.air ? .25 : 1)) % 1; p.idle = (p.idle + dt * p.ir) % 1;      // the step shrinks with p.w exactly as the pose does, so planted feet stay put
+      const dx = p.x - CP.x, dy = p.y + 1 - CP.y, dz = p.z - CP.z, r = Math.hypot(dx, dy, dz); if (camera && (r > this.maxDist || (r > 22 && dx * CD.x + dy * CD.y + dz * CD.z < -8))) continue; p.near = !camera || r < this.near + (p.near ? 1 : -1); const k = p.near ? 0 : 1, S = this.sets[p.l][k], j = cnt[p.l][k]++, e = S.im.instanceMatrix.array, o = j * 16, c = Math.cos(p.a) * p.s, s = Math.sin(p.a) * p.s;
+      e[o] = c; e[o + 1] = 0; e[o + 2] = -s; e[o + 3] = 0; e[o + 4] = 0; e[o + 5] = p.s; e[o + 6] = 0; e[o + 7] = 0; e[o + 8] = s; e[o + 9] = 0; e[o + 10] = c; e[o + 11] = 0; e[o + 12] = p.x; e[o + 13] = p.y; e[o + 14] = p.z; e[o + 15] = 1; if (p.m) e.set(p.m, o); else if (p.tx || p.tz) { const U = [Math.sin(p.tx || 0), Math.sin(p.tz || 0)], S1 = Math.sin(p.a), C1 = Math.cos(p.a), ux = S1 * U[0] + C1 * U[1], uz = C1 * U[0] - S1 * U[1], uy = Math.sqrt(1 - ux * ux - uz * uz), f = [S1, -(S1 * ux + C1 * uz) / uy, C1], n = Math.hypot(...f), [a, b, d] = f.map(v => v / n); e[o] = (uy * d - uz * b) * p.s; e[o + 1] = (uz * a - ux * d) * p.s; e[o + 2] = (ux * b - uy * a) * p.s; e[o + 4] = ux * p.s; e[o + 5] = uy * p.s; e[o + 6] = uz * p.s; e[o + 8] = a * p.s; e[o + 9] = b * p.s; e[o + 10] = d * p.s; } const A = S.at, q = j * 3, r4 = j * 4; A.aAnim.array[r4] = p.ph; A.aAnim.array[r4 + 1] = p.w; A.aAnim.array[r4 + 2] = p.idle; A.aAnim.array[r4 + 3] = rn; for (let u = 0; u < 3; u++) { A.aC1.array[q + u] = p.c1[u]; A.aC2.array[q + u] = p.c2[u]; A.aC3.array[q + u] = p.c3[u]; }
+    }
+    this.triangles = [0, 0]; this.sets.forEach((S, l) => S.forEach((o, k) => { const c = cnt[l][k]; o.im.count = c; o.im.visible = c > 0; this.triangles[k] += c * o.tri; if (c) { o.im.instanceMatrix.needsUpdate = true; for (const a in o.at) o.at[a].needsUpdate = true; } }));
+  }
+  dispose() { this.group.removeFromParent(); for (const S of this.sets) for (const o of S) { o.im.geometry.dispose(); o.im.material.dispose(); o.im.customDepthMaterial.dispose(); o.im.dispose(); } }
+}
