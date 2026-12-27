@@ -27,6 +27,13 @@ export function waterAt(x, z) {
 /** water that stops a vehicle: never on a street, and never for one that is already in it, so there is always a way out */
 export function wet(x, z, y) { const l = waterAt(x, z); if (l < -90 || y >= l + .15) return false; for (const s of roadGrid.at(x, z)) if (near(s, x, z).d < s[4].w / 2 + 1.5) return false; return true; }
 
+/** no way through a deck from below: on the ground, with less than a car's height left under the slab, it is a wall */
+export function lowDeck(x, z, cy) {
+  if (cy > ground(x, z) + .3) return false; for (const d of decksAt(x, z)) { let q = null, k = 0; for (let i = 0; i + 3 < d.p.length; i += 2) { if (Math.abs(x - d.p[i]) > 40 || Math.abs(z - d.p[i + 1]) > 40) continue; const o = near([d.p[i], d.p[i + 1], d.p[i + 2], d.p[i + 3]], x, z); if (!q || o.d < q.d) { q = o; k = i / 2; } } if (!q || q.d > d.w / 2 - .1 || (q.t === 0 && k === 0 || q.t === 1 && k === d.y.length - 2) && q.d > .05) continue; const h = d.y[k] + (d.y[k + 1] - d.y[k]) * q.t - cy; if (h < .8 || h >= 1.6) continue;
+    const i = k * 2, dx = d.p[i + 2] - d.p[i], dz = d.p[i + 3] - d.p[i + 1], l = Math.hypot(dx, dz) || 1, at = d.S[k] + l * q.t; if ((at < 26 || at > d.L - 26) && roadGrid.at(x, z).some(r => r[4].c <= 6 && near(r, x, z).d < r[4].w / 2 && Math.abs((r[2] - r[0]) * dz - (r[3] - r[1]) * dx) / l / (Math.hypot(r[2] - r[0], r[3] - r[1]) || 1) < .5)) continue; return true;       // a slip road that runs together with the deck at its foot
+  } return false;
+}
+
 // uniform grid of line segments: used for roads (street names) and walls (collisions)
 class Grid {
   constructor(c) { this.c = c; this.m = new Map(); }
