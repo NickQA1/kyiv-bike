@@ -2,7 +2,7 @@
 import * as THREE from './lib/three.module.js';
 import { ground } from './terrain.js';
 import { weather } from './city.js';
-import { course, road } from './race.js';
+import { course, road, pointer, aim } from './race.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), hyp = Math.hypot, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), KEY = 'kyiv-jobs';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } }, save = o => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { } };
@@ -66,7 +66,7 @@ export class Jobs {
     this.arr = new THREE.InstancedMesh(q, new THREE.MeshBasicMaterial({ map: arrow, color: '#ffd23e', transparent: true, opacity: .7, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }), 18); this.arr.frustumCulled = false; this.arr.renderOrder = 2; g.add(this.arr);
     const fade = paint(4, 128, (c, w, h) => { const k = c.createLinearGradient(0, 0, 0, h); k.addColorStop(0, 'rgba(255,255,255,0)'); k.addColorStop(1, 'rgba(255,255,255,.9)'); c.fillStyle = k; c.fillRect(0, 0, w, h); }), glow = o => new THREE.MeshBasicMaterial({ map: fade, color: '#ffd23e', transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.AdditiveBlending, ...o });
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(.9, .9, 60, 16, 1, true).translate(0, 30, 0), glow({ opacity: .8 })); this.ring = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.2, 1.1, 40, 1, true).translate(0, .55, 0), glow()); this.fill = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.1, .02, 40).translate(0, .1, 0), new THREE.MeshBasicMaterial({ color: '#ffd23e', transparent: true, opacity: .28, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
-    const s = new THREE.Shape([[0, .66], [-.46, -.06], [-.17, .02], [-.17, -.5], [.17, -.5], [.17, .02], [.46, -.06]].map(p => new THREE.Vector2(...p))); this.dir = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: .1, bevelEnabled: false }).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#ffd23e', emissive: '#c98a00', emissiveIntensity: .55, roughness: .4, side: THREE.DoubleSide })); for (const m of [this.beam, this.ring, this.fill, this.dir]) { m.frustumCulled = false; g.add(m); }
+    this.dir = pointer(); for (const m of [this.beam, this.ring, this.fill, this.dir]) { m.frustumCulled = false; g.add(m); }
   }
   /** time allowed; a slippery road gives more */
   get par() { return this.r.par * (this.gar.ice ? 1.25 : 1); }
@@ -99,6 +99,6 @@ export class Jobs {
   hud() { const r = this.r, G = this.G, k = Math.min(this.k, r.s.length - 1), left = this.away > 40 ? hyp(G.x - this.S.x, G.z - this.S.z) : Math.max(0, G.s - this.i * this.C.h); if (this.state !== 'go') return; const t = this.away > 40 ? null : this.turn(); this.ui.hud({ k: this.k, n: r.s.length, name: G.n, left, t: this.par - this.t, ok: this.ok, lab: CARGO[r.t][0], has: this.k > 0, near: this.near, off: this.away > 40, turn: t }); }
   draw() {
     if (this.state !== 'go') return; const C = this.C, S = this.S, n = this.arr.instanceMatrix.count, end = Math.round(this.G.s / C.h) - 1; for (const m of [this.beam, this.ring, this.fill, this.dir, this.arr]) m.visible = true; let k = 0; for (let j = Math.ceil((this.i + 3) / 3); k < n && j * 3 < end; j++, k++) { const q = C.at(j * 3), x = C.X[q] - Math.cos(C.a[q]) * 1.8, z = C.Z[q] + Math.sin(C.a[q]) * 1.8, y = road(x, z, C.up[q], C.up[q] ? undefined : S.y), f = Math.sin(C.a[q]) * 2, g = Math.cos(C.a[q]) * 2; M.compose(V.set(x, y + .06, z), Q.setFromEuler(E.set(-Math.atan2(ground(x + f, z + g) - ground(x, z), 2) * (C.up[q] ? 0 : 1), C.a[q], 0, 'YXZ')), ONE); this.arr.setMatrixAt(k, M); } this.arr.count = k; this.arr.instanceMatrix.needsUpdate = true;
-    const q = this.away > 40 || this.i + 7 > end ? [this.G.x, this.G.z] : [C.X[C.at(this.i + 7)], C.Z[C.at(this.i + 7)]], a = Math.atan2(q[0] - S.x, q[1] - S.z); this.da = (this.da ?? a) + wrap(a - (this.da ?? a)) * .15; this.dir.position.set(S.x, S.y + (this.k ? 3.4 : 2.5), S.z); this.dir.rotation.set(-.5 * Math.cos(wrap(this.da - S.yaw)), this.da, 0, 'YXZ'); this.dir.visible = this.arrow && !this.near && this.ui.outside();
+    const q = this.away > 40 || this.i + 7 > end ? [this.G.x, this.G.z] : [C.X[C.at(this.i + 7)], C.Z[C.at(this.i + 7)]]; aim(this.dir, S, q[0], q[1], this.k ? 3.4 : 2.5); this.dir.visible = this.arrow && !this.near && this.ui.outside();
   }
 }

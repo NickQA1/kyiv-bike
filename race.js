@@ -30,6 +30,12 @@ export function road(x, z, up, y) { const g = ground(x, z); if (!up) return surf
 const NAMES = ['Остап', 'Мавка', 'Тарас', 'Леся', 'Богдан', 'Соломія', 'Назар'], KINDS = ['hellcat', 'c203', 'sedan', 'suv', 'hatch'], COL = ['#c8201d', '#1f5fd0', '#e9e6df', '#f2b417', '#1f8f52', '#7a3fc4', '#ef6c1a'], T = {}, V = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(), M = new THREE.Matrix4(), ONE = new THREE.Vector3(1, 1, 1), HID = new THREE.Matrix4().makeScale(0, 0, 0);
 const paint = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 
+/** the flat yellow arrow that floats over the player's car and points along the route */
+export function pointer() {
+  const s = new THREE.Shape([[0, .66], [-.46, -.06], [-.17, .02], [-.17, -.5], [.17, -.5], [.17, .02], [.46, -.06]].map(p => new THREE.Vector2(...p))), m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: .1, bevelEnabled: false }).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#ffd23e', emissive: '#c98a00', emissiveIntensity: .55, roughness: .4, side: THREE.DoubleSide })); m.material.userData.dry = true; m.frustumCulled = false; return m;
+}
+/** turns it smoothly toward (x, z), h metres above the car; it leans toward the camera so that it reads from behind */
+export function aim(m, S, x, z, h) { const a = Math.atan2(x - S.x, z - S.z); m.da = (m.da ?? a) + wrap(a - (m.da ?? a)) * .15; m.position.set(S.x, S.y + h, S.z); m.rotation.set(-.5 * Math.cos(wrap(m.da - S.yaw)), m.da, 0, 'YXZ'); }
 export class Race {
   /** ui: element for the panels; say(text): hint; beep(f, dur) */
   constructor(scene, gar, life, S, ui) {
@@ -40,7 +46,7 @@ export class Race {
     this.post = new THREE.InstancedMesh(new THREE.BoxGeometry(.09, 1.7, .09), new THREE.MeshStandardMaterial({ color: '#555b60', roughness: .6 }), 18); for (const m of [this.arr, this.sign, this.post]) { m.frustumCulled = false; this.g.add(m); }
     const beam = paint(4, 128, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,.95)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
     this.beam = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(.55, .55, 15, 14, 1, true).translate(0, 7.5, 0), new THREE.MeshBasicMaterial({ map: beam, color: '#ffd23e', transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.AdditiveBlending })); m.frustumCulled = false; this.g.add(m); return m; });
-    this.arch = this.gate(); this.g.add(this.arch);
+    this.arch = this.gate(); this.g.add(this.arch); this.dir = pointer(); this.g.add(this.dir);
     this.fl = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.ConeGeometry(.085, 1, 10, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -.5), new THREE.MeshBasicMaterial({ color: '#58b4ff', transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })), k = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })); k.scale.set(.5, .5, .55); m.add(k); m.visible = false; m.frustumCulled = false; scene.add(m); return m; });
   }
   gate() {
@@ -55,7 +61,7 @@ export class Race {
     const S = this.S, me = this.gar.me; this.put(me, LINE - 6 - 5 * 7.5, -1.9); this.place(me); this.pi = this.C.at(Math.floor(me.d / C.h)); this.prog = me.d - LINE; this.life.traffic.cap = Math.round(this.life.traffic.v.length * .45); this.clear(S.x, S.z);
     // boards at the outside of sharp bends
     this.bends = []; for (let i = 0, l = -99; i < C.n; i++) if (Math.abs(C.c[i]) > .018 && Math.abs(C.c[i]) >= Math.abs(C.c[C.at(i - 1)]) && Math.abs(C.c[i]) >= Math.abs(C.c[C.at(i + 1)]) && i - l > 7) { l = i; for (const k of [-1, 1, 3]) this.bends.push([C.at(i + k), Math.sign(C.c[i])]); }
-    this.draw(true); this.hud();
+    this.dir.da = undefined; this.away = 0; this.draw(true); this.hud();
   }
   place(e) { Object.assign(this.S, { x: e.x, z: e.z, y: e.y, yaw: e.a, v: 0, sp: 0, steer: 0 }); e.t = fresh(); e.v = 0; e.ram = null; this.gar.pose(e); }
   clear(x, z) { for (const v of this.life.traffic.v) if (hyp(v.x - x, v.z - z) < 130) this.life.traffic.take(v); }
@@ -106,6 +112,7 @@ export class Race {
   }
   hud() { this.ui.hud({ place: this.state === 'end' ? this.res.findIndex(r => r.me) + 1 : this.rank(), of: 6, lap: this.C.loop ? Math.min(this.lapN, this.laps) + '/' + this.laps : '', time: clock(this.time), k: clamp(this.prog / this.goal, 0, 1), riv: this.riv.map(e => [clamp((e.d - LINE) / this.goal, 0, 1), '#' + e.f.color(0).replace?.('#', '')]), left: Math.max(0, this.goal - this.prog) }); }
   draw(all) {
+    { const C = this.C, S = this.S, i = C.at(this.pi + (this.away > 38 ? 0 : Math.max(2, Math.round((16 + (S.sp || 0) * .55) / C.h)))); aim(this.dir, S, C.X[i], C.Z[i], this.gar.me?.bus ? 3.9 : 2.5); this.dir.visible = this.state !== 'end' && this.ui.arrow(); }
     const C = this.C, S = this.S, now = this.pi, n = this.arr.count = this.arr.instanceMatrix.count, col = new THREE.Color(), every = 3; let k = 0; for (let j = Math.ceil((now + 3) / every); k < n; j++, k++) { const i = j * every; if (!C.loop && i >= C.n - 12) { this.arr.setMatrixAt(k, HID); continue; } const q = C.at(i), x = C.X[q], z = C.Z[q], y = road(x, z, C.up[q], C.up[q] ? undefined : S.y); const over = (S.sp || 0) - Math.sqrt(C.v[q] ** 2 + 2 * 9 * Math.max(0, (i - now) * C.h - 4)); M.compose(V.set(x, y + .06, z), Q.setFromEuler(E.set(-Math.atan2(ground(x + Math.sin(C.a[q]) * 2, z + Math.cos(C.a[q]) * 2) - ground(x, z), 2) * (C.up[q] ? 0 : 1), C.a[q], 0, 'YXZ')), ONE); this.arr.setMatrixAt(k, M); this.arr.setColorAt(k, over > 6 ? col.set('#ff3b30') : over > -2 ? col.set('#ffc62e') : col.set('#36d1ff')); } this.arr.instanceMatrix.needsUpdate = this.arr.instanceColor.needsUpdate = true;
     if (!all && (this.dn = (this.dn || 0) + 1) % 25) return;
     let m = 0; const N = this.sign.instanceMatrix.count, left = this.bends.map(b => [((b[0] - now) % C.n + C.n) % C.n, b]).filter(b => b[0] < 130).sort((a, b) => a[0] - b[0]); for (const [, [i, s]] of left) { if (m >= N) break; const a = C.a[i], o = -s * 8.5; let x = C.X[i] + Math.cos(a) * o, z = C.Z[i] - Math.sin(a) * o; if (!secAt(x, z)?.ready || C.up[i] || wallGrid.at(x, z).some(w => near(w, x, z).d < 1)) continue; const y = ground(x, z), A = a + s * Math.PI / 2 * .55 + Math.PI; M.compose(V.set(x, y + 1.9, z), Q.setFromEuler(E.set(0, A, 0)), new THREE.Vector3(s > 0 ? -1 : 1, 1, 1)); this.sign.setMatrixAt(m, M); M.compose(V.set(x, y + .7, z), Q, ONE); this.post.setMatrixAt(m, M); m++; } this.sign.count = this.post.count = m; this.sign.instanceMatrix.needsUpdate = this.post.instanceMatrix.needsUpdate = true;
