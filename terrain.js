@@ -100,6 +100,16 @@ export function surface(x, z, cy) {
   return best;
 }
 // railings: while the ground is well below, keep the rider between the edges of the deck they are on
+const onDeckAt = (d, x, z) => { let q = null, k = 0; for (let i = 0; i + 3 < d.p.length; i += 2) { if (Math.abs(x - d.p[i]) > 40 && Math.abs(x - d.p[i + 2]) > 40 || Math.abs(z - d.p[i + 1]) > 40 && Math.abs(z - d.p[i + 3]) > 40) continue; const o = near([d.p[i], d.p[i + 1], d.p[i + 2], d.p[i + 3]], x, z); if (!q || o.d < q.d) { q = o; k = i / 2; } } return q && { d: q.d, y: d.y[k] + (d.y[k + 1] - d.y[k]) * q.t, k, end: k === 0 && q.t === 0 || k === d.y.length - 2 && q.t === 1 }; };
+export const deckY = (id, x, z) => onDeckAt(world.decks[id], x, z)?.y;
+/** which level a traffic line runs on: lv[i] = deck id or -1 every 3 m, gap = lowest clearance under the bridges it passes. at(d, o) gives a point of the line */
+export function levels(L, at) {
+  const n = Math.ceil(L / 3) + 1, C = [], o = {}, lv = new Int16Array(n).fill(-1); let any = false, gap = 99;
+  for (let i = 0; i < n; i++) { at(Math.min(L, i * 3), o); const g = ground(o.x, o.z), ux = Math.sin(o.a), uz = Math.cos(o.a), c = [{ y: g, id: -1, k: 0 }]; for (const d of decksAt(o.x, o.z)) { const q = onDeckAt(d, o.x, o.z); if (!q || q.end || q.d > d.w / 2 + .3 || q.y < g - .6) continue; const j = q.k * 2, dx = d.p[j + 2] - d.p[j], dz = d.p[j + 3] - d.p[j + 1], cr = Math.abs(dx * uz - dz * ux) / (Math.hypot(dx, dz) || 1), p = cr < .5 && q.d < d.w / 2; if (p && q.y > g + .4) c[0].k = .25; c.push({ y: Math.max(q.y, g), id: d.id, k: p ? 0 : 3 + cr * 3, in: q.d < d.w / 2 - .3 }); any = true; } C.push(c); }
+  if (!any) return { lv: null, gap };
+  for (let i = 0; i < n; i++) for (const c of C[i]) { if (!i) { c.c = c.k; continue; } c.c = 1e9; for (const b of C[i - 1]) { const v = b.c + c.k + Math.max(0, Math.abs(c.y - b.y) - .35) * 14; if (v < c.c) { c.c = v; c.b = b; } } }      // the smoothest ride through all the levels
+  let c = C[n - 1].reduce((a, b) => b.c < a.c ? b : a); for (let i = n - 1; i >= 0; i--) { lv[i] = c.id; for (const e of C[i]) if (e.in && e.y - c.y > 1.7) gap = Math.min(gap, e.y - c.y); c = c.b; } return { lv, gap };
+}
 export function rails(p, cy, ex = 0) {
   let best = null; for (const d of decksAt(p.x, p.z)) for (let i = 0; i + 3 < d.p.length; i += 2) {
     const q = near([d.p[i], d.p[i + 1], d.p[i + 2], d.p[i + 3]], p.x, p.z), y = d.y[i / 2] + (d.y[i / 2 + 1] - d.y[i / 2]) * q.t; if (Math.abs(y - cy) > 2.2) continue; q.dk = d; q.i = i;

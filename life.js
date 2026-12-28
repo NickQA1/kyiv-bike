@@ -1,7 +1,7 @@
 // Trees, street furniture, traffic, walkers.
 import * as THREE from './lib/three.module.js';
 import { onRail } from './rails.js';
-import { world, dec, hash, ground, waterAt, surface, nearestRoad, beside, underDeck, inRoad, wallGrid, near as near_ } from './terrain.js';
+import { world, dec, hash, ground, waterAt, surface, nearestRoad, beside, underDeck, inRoad, wallGrid, near as near_, levels, deckY } from './terrain.js';
 import { buildTrees } from './trees.js';
 import { Fleet } from './cars.js';
 import { Crowd } from './people.js';
@@ -68,18 +68,45 @@ const track = p => { const s = [0]; for (let i = 2; i < p.length; i += 2) s.push
 export function along(t, d, o) { let a = 0, b = t.s.length - 1; while (b - a > 1) { const m = (a + b) >> 1; t.s[m] > d ? b = m : a = m; } const k = Math.min(1, Math.max(0, (d - t.s[a]) / (t.s[b] - t.s[a] || 1))), dx = t.p[b * 2] - t.p[a * 2], dz = t.p[b * 2 + 1] - t.p[a * 2 + 1]; o.x = t.p[a * 2] + dx * k; o.z = t.p[a * 2 + 1] + dz * k; o.a = Math.atan2(dx, dz); return o; }
 export { track }; const NIL = { p: [0, -3e4, 0, -3e4 + .01], s: [0, .01], L: .01, b: [0, 0, 0, 0] };
 const box = t => { const p = t.p; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < p.length; i += 2) { a = Math.min(a, p[i]); b = Math.min(b, p[i + 1]); c = Math.max(c, p[i]); d = Math.max(d, p[i + 1]); } t.b = [a, b, c, d]; return t; }, close = (tr, me, r) => tr.filter(t => me.x > t.b[0] - r && me.x < t.b[2] + r && me.z > t.b[1] - r && me.z < t.b[3] + r);
+const DIR = new THREE.Vector3(0, 0, 1);
 export class Traffic {
   constructor(scene, q) {
-    this.cap = 1e9; this.tr = world.secs.flatMap(s => s.cars); this.near = this.tr; this.n = 0; const n = q.cars; this.v = []; this.f = new Fleet(scene, q, n, undefined, U);
+    this.cap = 1e9; this.vs = 1; this.tr = world.secs.flatMap(s => s.cars); this.near = this.tr; this.n = 0; const n = q.cars; this.v = []; this.f = new Fleet(scene, q, n, undefined, U);
     for (let i = 0; i < n; i++) { const t = NIL, k = this.f.kind(i); this.v.push({ i, t, d: hash(i, 1) * t.L, v: 0, vm: 7 + hash(i, 2) * 4, bus: k === 'bus' || k === 'trolley', x: 0, z: 0, a: 0, y: null }); }
   }
   take(v) { v.ram = null; v.t = NIL; v.d = v.v = 0; v.x = 0; v.z = -3e4; v.y = 0; this.f.set(v.i, M4, false); }
+  /** levels of a line, worked out once and again when more of the city has loaded */
+  lay(t) { if (t.vs !== this.vs) { const r = levels(t.L, (d, o) => along(t, d, o)); t.lv = r.lv; t.gap = r.gap; t.vs = this.vs; } return t; }
+  fits(t, v) { return this.lay(t).gap > (this.f.kind(v.i) === 'trolley' ? 5.8 : v.bus ? 3.5 : 2.4); }
+  /** where a line ends: a smooth curve to another line close by, or null */
+  link(v, R = 9, rest = 90) {
+    const t = v.t, e = along(t, t.L, {}), ux = Math.sin(e.a), uz = Math.cos(e.a); let b = null;
+    for (const o of this.near) { if (e.x < o.b[0] - R || e.x > o.b[2] + R || e.z < o.b[1] - R || e.z > o.b[3] + R || o.gap !== undefined && !this.fits(o, v)) continue; const p = o.p; for (let i = 0; i + 3 < p.length; i += 2) { if (Math.min(p[i], p[i + 2]) > e.x + R || Math.max(p[i], p[i + 2]) < e.x - R || Math.min(p[i + 1], p[i + 3]) > e.z + R || Math.max(p[i + 1], p[i + 3]) < e.z - R) continue; const q = near_([p[i], p[i + 1], p[i + 2], p[i + 3]], e.x, e.z), l = o.s[i / 2 + 1] - o.s[i / 2] || 1, d = o.s[i / 2] + l * q.t, co = ((p[i + 2] - p[i]) * ux + (p[i + 3] - p[i + 1]) * uz) / l; if (q.d > R || o.L - d < rest) continue; const c = q.d + (1 - co) * 6 + Math.random(); if ((!b || c < b.c) && this.fits(o, v)) b = { c, o, d, co, D: q.d }; } }
+    if (!b) return R < 40 ? this.link(v, R < 20 ? 22 : 45, 30) : this.back(t, e); const turn = b.co < .8, d1 = b.d + (turn ? 4 : 16), g = along(b.o, d1, {}), D = Math.hypot(g.x - e.x, g.z - e.z), m = turn ? Math.max(4, D * .7) : D * .35, ax = e.x + ux * m, az = e.z + uz * m, bx = g.x - Math.sin(g.a) * m, bz = g.z - Math.cos(g.a) * m, p = [];
+    for (let i = 0; i <= 14; i++) { const k = i / 14, q = 1 - k; p.push(q * q * q * e.x + 3 * q * q * k * ax + 3 * q * k * k * bx + k * k * k * g.x, q * q * q * e.z + 3 * q * q * k * az + 3 * q * k * k * bz + k * k * k * g.z); } const r = track(p); r.next = [b.o, d1]; r.turn = turn; r.vs = this.vs; r.lv = undefined; r.gap = 99; return r;
+  }
+  /** nothing goes on from here: turn round and take the other side of the same road */
+  back(t, e) {
+    if (t.L < 60) return null; const p = [], n = t.p.length, w = 3.5; for (let i = n - 2; i >= 0; i -= 2) { const a = Math.max(0, i - 2), b = Math.min(n - 2, i + 2), dx = t.p[b] - t.p[a], dz = t.p[b + 1] - t.p[a + 1], l = Math.hypot(dx, dz) || 1; p.push(t.p[i] + dz / l * w, t.p[i + 1] - dx / l * w); }
+    const o = track(p), g = along(o, 0, {}), ux = Math.sin(e.a) * 6, uz = Math.cos(e.a) * 6, c = []; for (let i = 0; i <= 14; i++) { const k = i / 14, q = 1 - k, A = q * q * (q + 3 * k), B = k * k * (k + 3 * q), m = 3 * q * k; c.push(A * e.x + B * g.x + m * ux, A * e.z + B * g.z + m * uz); }
+    const r = track(c); r.next = [o, 0]; r.turn = true; r.vs = this.vs; r.gap = 99; return r;
+  }
+  /** could the player notice a vehicle appear or vanish at x, z */
+  seen(x, z, me, r = Math.hypot(x - me.x, z - me.z)) { return r < 70 || r < 400 && ((x - me.x) * DIR.x + (z - me.z) * DIR.z) / r > .25; }
   update(dt, me, cam) {
-    if (this.n-- <= 0) { this.n = 40; this.near = close(this.tr, me, 420); } const e = new THREE.Euler(), T_ = this.near; for (const v of this.v) { if (v.ram) continue; if (v.i >= this.cap) { if (v.z > -2e4) this.take(v); continue; }
-      let go = v.vm; const fx = Math.sin(v.a), fz = Math.cos(v.a), look = (x, z, l) => { const dx = x - v.x, dz = z - v.z, f = dx * fx + dz * fz, s = Math.abs(dx * fz - dz * fx); if (f > 0 && f < l + 9 && s < 2) go = Math.min(go, Math.max(0, (f - l) * .9)); };
-      look(me.x, me.z, (v.bus ? 8.5 : 4.5) + (me.L || 0)); if (this.ob) for (const o of this.ob) if (Math.abs(o.x - v.x) < 26 && Math.abs(o.z - v.z) < 26) look(o.x, o.z, (v.bus ? 8.5 : 5) + (o.bus ? 6 : 2)); if (v.y === null || Math.abs(v.x - me.x) > 620 || Math.abs(v.z - me.z) > 620) for (let k = 0; T_.length && k < 4; k++) { const t = T_[Math.random() * T_.length | 0], d = Math.random() * t.L; along(t, d, P); const r = Math.hypot(P.x - me.x, P.z - me.z); if (r < 540 && (r > 160 || v.y === null && r > 25)) { v.t = t; v.d = d; v.v = v.vm; v.a = P.a; v.y = ground(P.x, P.z); break; } } for (const o of this.v) if (o !== v && Math.abs(o.x - v.x) < 22 && Math.abs(o.z - v.z) < 22 && Math.cos(o.a - v.a) > .3) look(o.x, o.z, (v.bus ? 8 : 4) + (o.bus ? 6.5 : 2.6));
-      v.v += Math.max(-9 * dt, Math.min(2.4 * dt, go - v.v)); v.d += v.v * dt; if (v.d > v.t.L) v.d = 0; along(v.t, v.d, P); let da = P.a - v.a; da = Math.atan2(Math.sin(da), Math.cos(da)); v.a += v.d < 3 ? da : da * Math.min(1, dt * 5); v.x = P.x; v.z = P.z;
-      const gy = surface(P.x, P.z, v.y ?? ground(P.x, P.z)), pit = Math.atan2(ground(P.x + fx * 2, P.z + fz * 2) - ground(P.x - fx * 2, P.z - fz * 2), 4), k = Math.min(1, v.d / 12, (v.t.L - v.d) / 12); v.y = gy; M4.compose(P.set(v.x, gy, v.z), Q.setFromEuler(e.set(Math.abs(gy - ground(v.x, v.z)) > .5 ? 0 : -pit, v.a, 0, 'YXZ')), S.setScalar(Math.max(.01, k))); this.f.set(v.i, M4, k > .02);
+    const T0 = this.near.length; if (this.n-- <= 0) { this.n = 40; this.near = close(this.tr, me, 420); } if (!this.last || Math.hypot(me.x - this.last.x, me.z - this.last.z) > 150 || !T0 && this.near.length) this.open = 30; this.last = { x: me.x, z: me.z }; this.open = Math.max(0, (this.open || 0) - 1); if (cam?.getWorldDirection) cam.getWorldDirection(DIR); const h = Math.hypot(DIR.x, DIR.z) || 1; DIR.x /= h; DIR.z /= h;
+    const e = new THREE.Euler(), T_ = this.near; for (const v of this.v) { if (v.ram) continue; if (v.i >= this.cap) { if (v.z > -2e4) this.take(v); continue; }
+      let go = v.vm, hold = 0; const fx = Math.sin(v.a), fz = Math.cos(v.a), look = (x, z, l, w) => { const dx = x - v.x, dz = z - v.z, f = dx * fx + dz * fz, s = Math.abs(dx * fz - dz * fx); if (f > 0 && f < l + 9 && s < 2) { const c = Math.max(0, (f - l) * .9); if (c < go) { go = c; hold = w; } } };
+      look(me.x, me.z, (v.bus ? 8.5 : 4.5) + (me.L || 0), 1); if (this.ob) for (const o of this.ob) if (Math.abs(o.x - v.x) < 26 && Math.abs(o.z - v.z) < 26) look(o.x, o.z, (v.bus ? 8.5 : 5) + (o.bus ? 6 : 2), 1);
+      if (v.y === null || v.t === NIL || Math.abs(v.x - me.x) > 620 || Math.abs(v.z - me.z) > 620 || v.stuck && !this.seen(v.x, v.z, me)) { let ok = false; for (let k = 0; T_.length && k < 4; k++) { const t = T_[Math.random() * T_.length | 0], d = Math.random() * Math.max(0, t.L - 40); along(t, d, P); const r = Math.hypot(P.x - me.x, P.z - me.z); if (r < 540 && (this.open ? r > 25 : r > 120 && !this.seen(P.x, P.z, me, r)) && this.fits(t, v)) { v.t = t; v.d = d; v.v = v.vm; v.a = P.a; v.x = P.x; v.z = P.z; v.y = null; v.plan = undefined; v.stuck = false; ok = true; break; } } if (!ok) { if (!v.stuck) this.take(v); if (v.t === NIL) continue; } }
+      if (!(v.w >= 5)) for (const o of this.v) if (o !== v && Math.abs(o.x - v.x) < 22 && Math.abs(o.z - v.z) < 22 && Math.cos(o.a - v.a) > .3) { if (v.i < o.i && (v.x - o.x) * Math.sin(o.a) + (v.z - o.z) * Math.cos(o.a) > 0) continue; look(o.x, o.z, (v.bus ? 8 : 4) + (o.bus ? 6.5 : 2.6), o.hold || o.stuck ? 1 : 0); }      // of two that see each other ahead the lower number goes
+      v.hold = hold && go < 1; v.w = v.w >= 5 ? v.w + dt > 8 ? 0 : v.w + dt : v.v < .3 && !v.hold && !v.stuck ? (v.w || 0) + dt : 0;      // nobody blocks it for real: after 5 s it drives on for 3 s
+      const left = v.t.L - v.d; if (!v.t.next && left < 34) { if (v.plan === undefined) v.plan = this.link(v); if (!v.plan) go = Math.min(go, Math.sqrt(Math.max(0, left - 1) * 4)); else if (v.plan.turn) go = Math.min(go, 3.5 + left * .3); } else if (v.t.turn) go = Math.min(go, 3.5);
+      v.v += Math.max(-9 * dt, Math.min(2.4 * dt, go - v.v)); v.d += v.v * dt; if (v.d >= v.t.L) { const o = v.d - v.t.L; if (v.t.next) { v.d = v.t.next[1] + o; v.t = v.t.next[0]; v.plan = undefined; } else if (v.plan) { v.t = v.plan; v.d = o; v.plan = undefined; } else v.d = v.t.L; } v.stuck = v.plan === null && v.t.L - v.d < 3;
+      along(v.t, v.d, P); let da = P.a - v.a; da = Math.atan2(Math.sin(da), Math.cos(da)); v.a += da * Math.min(1, dt * (v.t.turn ? 9 : 5)); v.x = P.x; v.z = P.z;
+      const t = v.t.next ? v.t : this.lay(v.t), g = ground(v.x, v.z), id = t.lv ? t.lv[Math.round(v.d / 3)] : -1, cy = t.next ? v.y ?? g : id >= 0 ? deckY(id, v.x, v.z) ?? g : g + .9, g1 = t.lv === null ? g : surface(v.x, v.z, cy), gy = t.lv === null ? g : surface(v.x, v.z, g1 + .85);      // a deck edge up to 1.6 m high is climbed, not driven into
+      if (v.y === null) v.y = gy; else { const s = (v.v * .4 + .8) * dt; v.y += Math.max(-s, Math.min(s, gy - v.y)); } const b = v.bus ? 3 : 1.4, sx = Math.sin(v.a) * b, sz = Math.cos(v.a) * b, H = (x, z) => { const y = t.lv === null ? ground(x, z) : surface(x, z, gy); return Math.abs(y - gy) < 1.3 ? y : gy; }, yf = H(v.x + sx, v.z + sz), yb = H(v.x - sx, v.z - sz);
+      M4.compose(P.set(v.x, v.y + (yf + yb) / 2 - gy, v.z), Q.setFromEuler(e.set(-Math.atan2(yf - yb, 2 * b), v.a, 0, 'YXZ')), S.setScalar(1)); this.f.set(v.i, M4, true);
     } this.f.night(U.uNight.value); this.f.flush(cam);
   }
 }
@@ -112,7 +139,7 @@ export class Walkers {
 }
 // sector hooks
 export const paths = s => { s.cars = s.w.cars.map(c => box(track(dec(c)))); s.walk = s.w.walk.map(c => box(track(dec(c)))); s.w.cars = s.w.walk = null; };
-export const retrack = l => { for (const [o, k] of [[l.traffic, 'cars'], [l.walkers, 'walk']]) { o.tr = world.secs.flatMap(s => s[k] || []); o.n = 0; } };
+export const retrack = l => { for (const [o, k] of [[l.traffic, 'cars'], [l.walkers, 'walk']]) { o.tr = world.secs.flatMap(s => s[k] || []); o.n = 0; o.vs = (o.vs || 0) + 1; } };
 export function unfurnish(s) { drop(s); if (s.glow) { scn.remove(s.glow); s.glow.geometry.dispose(); s.glow = null; } }
 export const setScene = s => { scn = s; };
 export const buildLife = (scene, q) => ({ traffic: new Traffic(scene, q), parked: new Parked(scene, q), walkers: new Walkers(scene, q) });
